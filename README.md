@@ -38,6 +38,7 @@ Every month, each person marks the days of the next month they can't work (whole
 - Deadline: the **10th of the month before** (January → 10 December). From the 11th the month is locked for staff; management can still edit it. Schedules go out by the 15th.
 - `availability/index.html` — the page (one file, no build step).
 - `availability/availability-setup.sql` — run once in Supabase > SQL Editor, after the Stars and Checks SQL. Safe to run again. Not deployed.
-- Same Supabase project, staff link (`#k=…`, the checks link key works here too), team code, manager password and team list as the Checks and Stars pages.
+- `availability/no-login.sql` — the short version of the "no login" change below, for a database set up before it.
+- No login for staff (like the Stars board): they open `/availability` and pick their name. Old staff links (`#k=…`) still open the page. Same Supabase project, manager password and team list as the Checks and Stars pages; the team code is not used here.
 - Management: Manager login → Team tab shows who sent in and who is missing, a reminder message to copy into HR Nonna, a CSV download, and "Edit as management" after the deadline.
 - The planner imports the submissions on the 11th with a private export key (`avail_export`), then the draft schedule is built in the Nonna Staff Planner.

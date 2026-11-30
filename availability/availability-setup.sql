@@ -10,8 +10,10 @@
 --   * Deadline: the 10th of the month before (for January: 10 December). From the 11th the
 --     month is locked for staff; only management can still change it.
 --   * The planner imports the submissions with a private export key (never shown to staff).
---   * Same security model as the checks: row-level security on, no policies, everything
---     goes through functions that need the staff link / team code or the manager password.
+--   * Staff need no login (like the Stars board): they open the page and pick their name.
+--     Each submission is tied to the phone's private token; the Team tab, the export and
+--     deleting need the manager password. Row-level security on, no policies, everything
+--     goes through functions.
 
 create table if not exists availability (
   id uuid primary key default gen_random_uuid(),
@@ -70,10 +72,10 @@ $$;
 
 -- ---------- staff ----------
 -- What one person sees for one month: the deadline, whether it is locked, the team list and their own submission.
+-- No login needed (p is ignored for staff; the manager password still works here).
 create or replace function avail_open(p text, month_in text, staff_id_in text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  perform _need_checks(p);
   if month_in !~ '^\d{4}-(0[1-9]|1[0-2])$' then raise exception 'bad_month'; end if;
   return jsonb_build_object(
     'today', _lisbon_today(),
@@ -89,7 +91,7 @@ create or replace function avail_save(p text, token text, month_in text, staff_i
 language plpgsql security definer set search_path = public as $$
 declare r availability; k text; v text; is_mgr boolean;
 begin
-  perform _need_checks(p);
+  -- No login needed: staff are identified by their name plus the phone's private token.
   is_mgr := _mgr_ok(p);
   if month_in !~ '^\d{4}-(0[1-9]|1[0-2])$' then raise exception 'bad_month'; end if;
   if _avail_locked(month_in) and not is_mgr then raise exception 'locked'; end if;

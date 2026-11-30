@@ -102,7 +102,6 @@ table.grid tr.sel td{background:var(--accent-soft)}
 .dayline{display:flex;flex-wrap:wrap;gap:6px}
 .dtag{font:600 12px var(--body);padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:var(--surface)}
 .dtag.day{background:var(--warn-soft);color:var(--warn);border-color:transparent}.dtag.lunch{background:var(--lunch-soft);color:var(--lunch);border-color:transparent}.dtag.eve{background:var(--eve-soft);color:var(--eve);border-color:transparent}
-.gate .card{margin-top:18px}
 .offline{padding:10px 12px;border-radius:12px;background:var(--gold-soft);color:var(--gold);font-weight:600}
 footer.foot{display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;padding-block:10px 32px}
 #toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.25);display:flex;gap:12px;align-items:center;max-width:92vw;z-index:20}
@@ -130,21 +129,9 @@ footer.foot{display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;padd
   </div>
 </header>
 
-<section class="wrap gate" id="gate" hidden>
-  <div class="card">
-    <h2>Log in</h2>
-    <p class="lede">Open the page with the staff link from the HR Nonna group chat, or type the team code. This phone will remember it.</p>
-    <form id="gate-form" class="row">
-      <label for="g-code" style="flex:1 1 200px">Team code<input type="password" id="g-code" autocomplete="current-password" required></label>
-      <button class="btn" type="submit">Open</button>
-    </form>
-    <p class="small muted" id="g-msg" role="status"></p>
-  </div>
-</section>
+<nav class="tabs"><div class="wrap" role="tablist" id="tabs"></div></nav>
 
-<nav class="tabs" hidden><div class="wrap" role="tablist" id="tabs"></div></nav>
-
-<main hidden>
+<main>
   <div class="wrap">
     <div class="offline" id="offline" hidden>Can't reach the database right now. Try again in a moment.</div>
     <section class="panel" id="p-mine" hidden></section>
@@ -152,12 +139,12 @@ footer.foot{display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;padd
   </div>
 </main>
 
-<footer class="wrap foot" id="foot" hidden>
+<footer class="wrap foot" id="foot">
   <button class="link" type="button" id="mgr-btn">Manager login</button>
   <a class="link" href="/">Schedule</a>
   <a class="link" href="/checks">Daily checks</a>
   <a class="link" href="/stars">Our Stars</a>
-  <button class="link" type="button" id="logout-btn">Log out</button>
+  <button class="link" type="button" id="logout-btn">Not you? Change name</button>
 </footer>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 
@@ -179,23 +166,26 @@ const daysIn=ym=>{const [y,m]=ym.split('-').map(Number);return new Date(Date.UTC
 const dow=iso=>new Date(iso+'T12:00:00Z').getUTCDay(); // 0 Sun
 const deadlineOf=ym=>addMonths(ym,-1)+'-10';
 
-// Shared with the Stars board and the checks page: same staff link, team code, manager password, device id.
+// Shared with the Stars board and the checks page: same manager password and device id.
+// Staff need no login here (like the Stars board): they open the page and pick their name.
 const LS='ngc-stars';
 const dev=(()=>{let d={};try{d=JSON.parse(localStorage.getItem(LS)||'{}')||{};}catch(e){}
   if(!d.token)d.token=Array.from(crypto.getRandomValues(new Uint8Array(24)),b=>b.toString(16).padStart(2,'0')).join('');return d;})();
 const saveDev=()=>{try{localStorage.setItem(LS,JSON.stringify(dev));}catch(e){}};saveDev();
-const linkKey=(()=>{const m=/[#&]k=([A-Za-z0-9_-]{16,})/.exec(location.hash||'');if(m){lsSet('ngc-checks-key',m[1]);return m[1];}return lsGet('ngc-checks-key');})();
+const STAFF_OPEN='staff';
+// Old staff links (#k=…) still open the page; the key is simply not needed any more.
+if(/[#&]k=/.test(location.hash||''))history.replaceState(null,'',location.pathname);
 
 const today=isoToday();
 const thisMonth=today.slice(0,7);
 const MONTHS=[thisMonth,addMonths(thisMonth,1),addMonths(thisMonth,2)];
 const defaultMonth=()=>MONTHS.find(m=>today<=deadlineOf(m))||MONTHS[1];
-const S={code:dev.code||null,key:linkKey||null,mgr:dev.mgr||null,month:lsGet('ngc-avail-month')||defaultMonth(),tab:lsGet('ngc-avail-tab')||'mine',
-  who:lsGet('ngc-checks-who')||lsGet('ngc-avail-who')||'',staff:[],submitted:[],mine:null,locked:false,deadline:null,loaded:false,offline:false,
-  draft:null,dirty:false,saving:false,setup:false,team:{month:null,rows:null,loading:false,sel:null}};
+const S={mgr:dev.mgr||null,month:lsGet('ngc-avail-month')||defaultMonth(),tab:lsGet('ngc-avail-tab')||'mine',
+  who:lsGet('ngc-avail-who')||lsGet('ngc-checks-who')||'',staff:[],submitted:[],mine:null,locked:false,deadline:null,loaded:false,offline:false,
+  draft:null,dirty:false,saving:false,setup:false,needSql:false,team:{month:null,rows:null,loading:false,sel:null}};
 if(!MONTHS.includes(S.month))S.month=defaultMonth();
 
-const auth=()=>S.code||S.key;
+const auth=()=>S.mgr||STAFF_OPEN;
 async function rpc(fn,args){
   const headers={'Content-Type':'application/json',apikey:CFG.key};
   if(String(CFG.key||'').startsWith('eyJ'))headers.Authorization='Bearer '+CFG.key;
@@ -204,10 +194,10 @@ async function rpc(fn,args){
   if(!res.ok)throw {code:(body&&body.message)||'error',status:res.status};
   return body;
 }
-const ERR={bad_code:'That team code is not right.',bad_password:'That manager password is not right.',locked:'This month is closed. Message Melanie if something changed.',
+const ERR={bad_code:'The database still asks for a login. The manager needs to run availability/no-login.sql in Supabase.',bad_password:'That manager password is not right.',locked:'This month is closed. Message Melanie if something changed.',
   name_needed:'Choose your name first.',bad_days:'Something is wrong with the days. Reload and try again.',
   offline:"Can't reach the database. Check the connection and try again.",'Could not find the function':'The availability database is not set up yet. Tell the manager.'};
-function errText(e){const c=(e&&e.code)||'';if(c==='bad_code')logout();if(c==='bad_password')logoutMgr();
+function errText(e){const c=(e&&e.code)||'';if(c==='bad_code')S.needSql=true;if(c==='bad_password')logoutMgr();
   for(const [k,v] of Object.entries(ERR))if(c===k||c.startsWith(k))return v;return "Couldn't save. Check the connection and try again.";}
 let toastT;function toast(msg){const t=$('#toast');t.replaceChildren(h('span',{},msg));t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,3500);}
 
@@ -219,9 +209,7 @@ const SHORT={day:'off',eve:'no eve',lunch:'no lunch'};
 
 // ---------- shell ----------
 function renderShell(){
-  const loggedIn=!!auth();
-  $('#gate').hidden=loggedIn;document.querySelector('nav.tabs').hidden=!loggedIn;document.querySelector('main').hidden=!loggedIn;$('#foot').hidden=!loggedIn;
-  $('#header-controls').hidden=!loggedIn;$('#who-row').hidden=!loggedIn;
+  $('#header-controls').hidden=false;$('#who-row').hidden=false;
   $('#daterow').textContent=`Tell us when you can't work in ${fmtMonth(S.month)}`;
   $('#month-seg').replaceChildren(...MONTHS.map(m=>h('button',{type:'button','aria-pressed':String(S.month===m),onclick:()=>{if(S.dirty&&!confirm('You have unsaved changes. Leave without saving?'))return;S.month=m;lsSet('ngc-avail-month',m);S.draft=null;S.dirty=false;S.loaded=false;S.team.rows=null;renderAll();refresh();if(S.tab==='team')loadTeam();}},fmtMonth(m).replace(/ \d{4}$/,''))));
   const sel=$('#who');const keep=S.who;
@@ -232,7 +220,11 @@ function renderShell(){
   $('#tabs').replaceChildren(...tabs.map(([id,l])=>h('button',{type:'button',role:'tab','aria-selected':String(S.tab===id),onclick:()=>{S.tab=id;lsSet('ngc-avail-tab',id);renderAll();window.scrollTo({top:0});if(id==='team'&&!S.team.rows)loadTeam();}},l)));
   $('#p-mine').hidden=S.tab!=='mine';$('#p-team').hidden=S.tab!=='team';
   $('#mgr-btn').textContent=S.mgr?'Manager: log out':'Manager login';
-  $('#offline').hidden=!S.offline&&!S.setup;$('#offline').textContent=S.setup?'The availability database is not set up yet: the manager needs to run availability-setup.sql in Supabase (SQL Editor). The page will work right after.':"Can't reach the database right now. Try again in a moment.";
+  $('#logout-btn').hidden=!S.who;
+  $('#offline').hidden=!S.offline&&!S.setup&&!S.needSql;
+  $('#offline').textContent=S.setup?'The availability database is not set up yet: the manager needs to run availability-setup.sql in Supabase (SQL Editor). The page will work right after.'
+    :S.needSql?'The database still asks for a login: the manager needs to run availability/no-login.sql in Supabase (SQL Editor). The page will work right after.'
+    :"Can't reach the database right now. Try again in a moment.";
   document.body.classList.toggle('wide',S.tab==='team');
 }
 $('#who').addEventListener('change',e=>{if(S.dirty&&!confirm('You have unsaved changes. Switch name without saving?')){e.target.value=S.who;return;}S.who=e.target.value;lsSet('ngc-avail-who',S.who);e.target.classList.remove('need');S.draft=null;S.dirty=false;S.mine=null;renderAll();refresh();});
@@ -242,7 +234,7 @@ function draft(){if(!S.draft)S.draft={days:Object.assign({},(S.mine&&S.mine.days
 function renderMine(){
   const p=$('#p-mine');const kids=[];
   const who=whoPerson();const dl=S.deadline||deadlineOf(S.month);
-  if(!S.loaded&&auth()){kids.push(h('p',{class:'lede'},'Loading…'));p.replaceChildren(...kids);return;}
+  if(!S.loaded){if(!S.needSql&&!S.setup&&!S.offline)kids.push(h('p',{class:'lede'},'Loading…'));p.replaceChildren(...kids);return;}
   // status card
   if(!who){kids.push(h('div',{class:'card goldbox'},h('h3',{},'Choose your name at the top'),h('p',{class:'lede'},`Then tap the days in ${fmtMonth(S.month)} you can't work and press Save.`)));}
   else if(S.locked&&!S.mgr){kids.push(h('div',{class:'card warnbox'},h('h3',{},`${fmtMonth(S.month)} is closed`),h('p',{class:'lede'},`The deadline was ${fmtDate(dl)}. ${S.mine?'Below is what you sent in.':"Nothing was sent in, so you're scheduled as fully available."} If something changed, message Melanie.`)));}
@@ -297,7 +289,7 @@ async function loadTeam(){
   catch(e){toast(errText(e));}
   S.team.loading=false;renderTeam();
 }
-function chaseText(missing){return `Hi team! Reminder: please fill in your availability for ${fmtMonth(S.month)} before ${fmtDate(deadlineOf(S.month),{weekday:'long',day:'numeric',month:'long'})} 🙏\n${location.origin}/availability${S.key?'#k='+S.key:''}\n\nStill missing: ${missing.join(', ')}.\nIf you have nothing to add, just open it and press Save.`;}
+function chaseText(missing){return `Hi team! Reminder: please fill in your availability for ${fmtMonth(S.month)} before ${fmtDate(deadlineOf(S.month),{weekday:'long',day:'numeric',month:'long'})} 🙏\n${location.origin}/availability\n\nStill missing: ${missing.join(', ')}.\nIf you have nothing to add, just open it and press Save.`;}
 async function copyText(t){try{await navigator.clipboard.writeText(t);toast('Copied. Paste it in the HR Nonna group chat.');}catch(e){prompt('Copy this:',t);}}
 function renderTeam(){
   const p=$('#p-team');if(!S.mgr){p.replaceChildren();return;}
@@ -331,19 +323,11 @@ function renderTeam(){
 // ---------- render all ----------
 function renderAll(){renderShell();renderMine();if(S.tab==='team')renderTeam();}
 
-// ---------- login ----------
-function logout(){const viaLink=!S.code&&!!S.key;S.code=null;S.key=null;S.mgr=null;delete dev.code;delete dev.mgr;saveDev();
-  try{localStorage.removeItem('ngc-checks-key');}catch(e){}if(/[#&]k=/.test(location.hash))history.replaceState(null,'',location.pathname);
-  S.loaded=false;S.mine=null;S.draft=null;S.dirty=false;S.team.rows=null;renderAll();if(viaLink)$('#g-msg').textContent='This link no longer works. Ask the manager for the new staff link.';}
+// ---------- login (manager only; staff need none) ----------
+function changeName(){if(S.dirty&&!confirm('You have unsaved changes. Switch name without saving?'))return;
+  S.who='';lsSet('ngc-avail-who','');S.mine=null;S.draft=null;S.dirty=false;renderAll();refresh();window.scrollTo({top:0});}
 function logoutMgr(){S.mgr=null;delete dev.mgr;saveDev();S.team.rows=null;if(S.tab==='team')S.tab='mine';renderAll();}
-$('#logout-btn').addEventListener('click',logout);
-$('#gate-form').addEventListener('submit',async e=>{
-  e.preventDefault();const code=$('#g-code').value.trim();if(!code)return;$('#g-msg').textContent='Checking…';
-  try{const kind=await rpc('check_code',{p:code});
-    if(!kind){$('#g-msg').textContent='That team code is not right.';return;}
-    S.code=code;dev.code=code;if(kind==='manager'){S.mgr=code;dev.mgr=code;}saveDev();$('#g-code').value='';$('#g-msg').textContent='';renderAll();await refresh();
-  }catch(err){$('#g-msg').textContent=errText(err);}
-});
+$('#logout-btn').addEventListener('click',changeName);
 $('#mgr-btn').addEventListener('click',async()=>{
   if(S.mgr){logoutMgr();toast('Logged out of management');return;}
   const pw=prompt('Manager password');if(!pw)return;
@@ -355,22 +339,20 @@ $('#mgr-btn').addEventListener('click',async()=>{
 // ---------- sync ----------
 let refreshing=null;
 async function refresh(){
-  if(!auth()||!CFG.url)return;if(refreshing)return refreshing;
+  if(!CFG.url)return;if(refreshing)return refreshing;
   refreshing=(async()=>{
     try{const month=S.month,who=S.who;const b=await rpc('avail_open',{p:auth(),month_in:month,staff_id_in:who||''});
       if(month!==S.month||who!==S.who)return;
-      S.staff=b.staff||[];S.submitted=b.submitted||[];S.deadline=b.deadline;S.locked=!!b.locked;S.loaded=true;S.offline=false;
+      S.staff=b.staff||[];S.submitted=b.submitted||[];S.deadline=b.deadline;S.locked=!!b.locked;S.loaded=true;S.offline=false;S.needSql=false;
       if(!S.dirty){S.mine=b.mine||null;S.draft=null;}
-    }catch(e){if(e.code==='bad_code')logout();else if(String(e.code||'').startsWith('Could not find the function'))S.setup=true;else S.offline=true;}
+    }catch(e){if(e.code==='bad_code')S.needSql=true;else if(e.code==='bad_password')logoutMgr();else if(String(e.code||'').startsWith('Could not find the function'))S.setup=true;else S.offline=true;}
     if(!S.saving)renderAll();
   })();
   try{await refreshing;}finally{refreshing=null;}
 }
-window.addEventListener('hashchange',()=>{const m=/[#&]k=([A-Za-z0-9_-]{16,})/.exec(location.hash||'');if(!m||m[1]===S.key)return;
-  S.key=m[1];lsSet('ngc-checks-key',m[1]);$('#g-msg').textContent='';S.loaded=false;renderAll();refresh();});
 async function boot(){
-  renderAll();if(!CFG.url||!CFG.key){$('#g-msg').textContent='The database connection is missing.';return;}
-  if(auth())await refresh();
+  renderAll();if(!CFG.url||!CFG.key){S.offline=true;$('#offline').textContent='The database connection is missing.';$('#offline').hidden=false;return;}
+  await refresh();
   if(S.mgr&&S.tab==='team')loadTeam();
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!S.dirty)refresh();});
 }
